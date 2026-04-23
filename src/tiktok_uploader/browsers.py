@@ -37,6 +37,14 @@ def get_browser(
         "headless": headless,
         "args": [
             "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-infobars",
+            "--disable-extensions",
+            "--disable-gpu",
+            "--window-size=1280,800",
+            "--lang=en-US",
+            "--start-maximized",
         ],
     }
 

@@ -750,6 +750,50 @@ def __verify_time_picked_is_correct(page: Page, hour: int, minute: int) -> None:
         raise Exception(msg)
 
 
+def _dismiss_modal(page: Page) -> None:
+    """
+    Dismisses any TikTok modal/overlay that may block the post button.
+    TikTok sometimes shows a 'content check' warning popup before posting.
+    """
+    try:
+        # Check if any modal overlay is present
+        overlay = page.locator("//div[contains(@class,'TUXModal-overlay')]")
+        if not overlay.is_visible(timeout=2000):
+            return
+
+        logger.debug(green("Modal detected — attempting to dismiss"))
+
+        # Strategy 1: JS click on primary button inside the modal portal
+        dismissed = page.evaluate("""
+            () => {
+                // Find modal confirm buttons (OK / Got it / Continue)
+                const portal = document.querySelector('[data-floating-ui-portal]');
+                if (!portal) return false;
+                const btn = portal.querySelector('button');
+                if (btn) { btn.dispatchEvent(new MouseEvent('click', {bubbles: true})); return true; }
+                return false;
+            }
+        """)
+
+        if dismissed:
+            time.sleep(1)
+            return
+
+        # Strategy 2: remove the portal/overlay from DOM entirely
+        page.evaluate("""
+            () => {
+                const portal = document.querySelector('[data-floating-ui-portal]');
+                if (portal) portal.remove();
+                const overlay = document.querySelector('.TUXModal-overlay');
+                if (overlay) overlay.remove();
+            }
+        """)
+        time.sleep(0.5)
+
+    except Exception as e:
+        logger.debug(f"Modal dismiss failed (non-critical): {e}")
+
+
 def _post_video(page: Page) -> None:
     """
     Posts the video
@@ -757,22 +801,45 @@ def _post_video(page: Page) -> None:
     logger.debug(green("Clicking the post button"))
 
     post_btn = page.locator(f"xpath={config.selectors.upload.post}")
-    try:
 
-        def is_enabled():
+    # Wait for post button to be enabled (video processing done)
+    def is_enabled():
+        try:
             return post_btn.get_attribute("data-disabled") == "false"
+        except Exception:
+            return False
 
-        for _ in range(int(config.uploading_wait / 2)):
-            if is_enabled():
-                break
-            time.sleep(2)
+    for _ in range(int(config.uploading_wait / 2)):
+        if is_enabled():
+            break
+        time.sleep(2)
 
+    # Dismiss any blocking modal BEFORE clicking
+    _dismiss_modal(page)
+
+    try:
         post_btn.scroll_into_view_if_needed()
-        post_btn.click()
-
+        # Use JS dispatch to bypass overlay interception
+        page.evaluate("""
+            () => {
+                const btn = document.querySelector('[data-e2e="post_video_button"]');
+                if (btn) btn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+            }
+        """)
+        time.sleep(1)
     except Exception:
-        logger.debug(green("Trying to click on the button again (fallback)"))
-        page.evaluate('document.querySelector(".TUXButton--primary").click()')
+        logger.debug(green("Trying JS fallback click on post button"))
+        try:
+            page.evaluate("""
+                () => {
+                    // Try any primary button visible
+                    const btns = [...document.querySelectorAll('button')];
+                    const postBtn = btns.find(b => b.dataset && b.dataset.e2e === 'post_video_button');
+                    if (postBtn) postBtn.click();
+                }
+            """)
+        except Exception as e:
+            logger.error(red(f"Post button click failed: {e}"))
 
     try:
         post_now = page.locator(f"xpath={config.selectors.upload.post_now}")
